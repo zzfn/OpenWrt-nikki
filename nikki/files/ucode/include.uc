@@ -71,6 +71,7 @@ export function get_cgroups() {
 			for (let line = process.read('line'); length(line); line = process.read('line')) {
 				push(result, substr(trim(line), length(cgroup_path)));
 			}
+			process.close();
 		}
 	}
 	return result;

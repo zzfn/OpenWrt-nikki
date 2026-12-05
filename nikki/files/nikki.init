@@ -120,7 +120,7 @@ start_service() {
 	config_get log_scheduled_clear_cron "log" "scheduled_clear_cron"
 	# get profile
 	local profile_type; profile_type=$(echo "$profile" | cut -d ':' -f 1)
-	local profile_id; profile_id=$(echo "$profile" | cut -d ':' -f 2)
+	local profile_id; profile_id=$(echo "$profile" | cut -d ':' -f 2-)
 	if [ "$profile_type" = "file" ]; then
 		local profile_name; profile_name="$profile_id"
 		local profile_file; profile_file="$PROFILES_DIR/$profile_name"
@@ -224,7 +224,7 @@ start_service() {
 			fi
 		fi
 		if [ "$tcp_mode" = "tun" ] || [ "$udp_mode" = "tun" ]; then
-			if yq -M -e "(has(\"tun\") and (.tun | .enable) and (.tun | has(\"device\"))) or (has(\"listeners\") and .listeners | any_c(.name == \"$tun_listener_name\" and .type == \"tun\" and has(\"device\")))) | not" "$RUN_PROFILE_PATH" > /dev/null 2>&1; then
+			if yq -M -e "((has(\"tun\") and (.tun | .enable) and (.tun | has(\"device\"))) or (has(\"listeners\") and .listeners | any_c(.name == \"$tun_listener_name\" and .type == \"tun\" and has(\"device\")))) | not" "$RUN_PROFILE_PATH" > /dev/null 2>&1; then
 				log "Profile" "Check failed."
 				log "Profile" "TUN should be defined."
 				log "App" "Exit."
@@ -257,7 +257,7 @@ start_service() {
 	log "Core" "Start."
 	procd_open_instance nikki
 
-	procd_set_param command /bin/sh -c "$PROG -d $RUN_DIR >> $CORE_LOG_PATH 2>&1"
+	procd_set_param command /bin/sh -c "exec $PROG -d $RUN_DIR >> $CORE_LOG_PATH 2>&1"
 	procd_set_param file "$RUN_PROFILE_PATH"
 	if [ "$fast_reload" = 1 ]; then
 		procd_set_param reload_signal HUP
@@ -405,29 +405,35 @@ service_started() {
 		# ip route and rule
 		if [ "$tproxy_enable" = 1 ]; then
 			if [ "$ipv4_proxy" = 1 ]; then
-				ip -4 route add local default dev lo table "$tproxy_route_table"
+				ip -4 route replace local default dev lo table "$tproxy_route_table"
+				while ip -4 rule del table "$tproxy_route_table" > /dev/null 2>&1; do :; done
 				ip -4 rule add pref "$tproxy_rule_pref" fwmark "$tproxy_fw_mark/$tproxy_fw_mask" table "$tproxy_route_table"
 			fi
 			if [ "$ipv6_proxy" = 1 ]; then
-				ip -6 route add local default dev lo table "$tproxy_route_table"
+				ip -6 route replace local default dev lo table "$tproxy_route_table"
+				while ip -6 rule del table "$tproxy_route_table" > /dev/null 2>&1; do :; done
 				ip -6 rule add pref "$tproxy_rule_pref" fwmark "$tproxy_fw_mark/$tproxy_fw_mask" table "$tproxy_route_table"
 			fi
 		fi
 		if [ "$tun_enable" = 1 ]; then
 			if [ "$ipv4_proxy" = 1 ]; then
-				ip -4 route add unicast default dev "$tun_device" table "$tun_route_table"
+				ip -4 route replace unicast default dev "$tun_device" table "$tun_route_table" metric 100
+				ip -4 route replace unreachable default table "$tun_route_table" metric 1000000
+				while ip -4 rule del table "$tun_route_table" > /dev/null 2>&1; do :; done
 				ip -4 rule add pref "$tun_rule_pref" fwmark "$tun_fw_mark/$tun_fw_mask" table "$tun_route_table"
 			fi
 			if [ "$ipv6_proxy" = 1 ]; then
-				ip -6 route add unicast default dev "$tun_device" table "$tun_route_table"
+				ip -6 route replace unicast default dev "$tun_device" table "$tun_route_table" metric 100
+				ip -6 route replace unreachable default table "$tun_route_table" metric 1000000
+				while ip -6 rule del table "$tun_route_table" > /dev/null 2>&1; do :; done
 				ip -6 rule add pref "$tun_rule_pref" fwmark "$tun_fw_mark/$tun_fw_mask" table "$tun_route_table"
 			fi
 			$FIREWALL_INCLUDE_SH
 		fi
 		if [ "$dns_mode" = "fake-ip" ] && [ -n "$fake_ip6_range" ]; then
-			ip link add "$dummy_device" type dummy
+			ip link show dev "$dummy_device" > /dev/null 2>&1 || ip link add "$dummy_device" type dummy
 			ip link set dev "$dummy_device" up
-			ip -6 route add "$fake_ip6_range" dev "$dummy_device"
+			ip -6 route replace "$fake_ip6_range" dev "$dummy_device"
 		fi
 		# hijack
 		utpl -S "$HIJACK_UT" | nft -f -
@@ -473,10 +479,10 @@ cleanup() {
 		log "Log" "Logs are cleared due to clear at stop is enabled."
 	fi
 	# delete routing policy
-	ip -4 rule del table "$tproxy_route_table" > /dev/null 2>&1
-	ip -4 rule del table "$tun_route_table" > /dev/null 2>&1
-	ip -6 rule del table "$tproxy_route_table" > /dev/null 2>&1
-	ip -6 rule del table "$tun_route_table" > /dev/null 2>&1
+	while ip -4 rule del table "$tproxy_route_table" > /dev/null 2>&1; do :; done
+	while ip -4 rule del table "$tun_route_table" > /dev/null 2>&1; do :; done
+	while ip -6 rule del table "$tproxy_route_table" > /dev/null 2>&1; do :; done
+	while ip -6 rule del table "$tun_route_table" > /dev/null 2>&1; do :; done
 	# delete routing table
 	ip -4 route flush table "$tproxy_route_table" > /dev/null 2>&1
 	ip -4 route flush table "$tun_route_table" > /dev/null 2>&1
@@ -608,10 +614,10 @@ update_subscription() {
 		log "Profile" "Subscription update successful."
 		if [ -f "$subscription_info_file" ]; then
 			local subscription_expire subscription_upload subscription_download subscription_total subscription_used subscription_avaliable
-			subscription_expire=$(grep -i "subscription-userinfo: " "$subscription_info_file" | grep -i -o -E "expire=[[:digit:]]+" | cut -d '=' -f 2)
-			subscription_upload=$(grep -i "subscription-userinfo: " "$subscription_info_file" | grep -i -o -E "upload=[[:digit:]]+" | cut -d '=' -f 2)
-			subscription_download=$(grep -i "subscription-userinfo: " "$subscription_info_file" | grep -i -o -E "download=[[:digit:]]+" | cut -d '=' -f 2)
-			subscription_total=$(grep -i "subscription-userinfo: " "$subscription_info_file" | grep -i -o -E "total=[[:digit:]]+" | cut -d '=' -f 2)
+			subscription_expire=$(grep -i "subscription-userinfo: " "$subscription_info_file" | grep -i -o -E "expire=[[:digit:]]+" | cut -d '=' -f 2 | tail -n 1)
+			subscription_upload=$(grep -i "subscription-userinfo: " "$subscription_info_file" | grep -i -o -E "upload=[[:digit:]]+" | cut -d '=' -f 2 | tail -n 1)
+			subscription_download=$(grep -i "subscription-userinfo: " "$subscription_info_file" | grep -i -o -E "download=[[:digit:]]+" | cut -d '=' -f 2 | tail -n 1)
+			subscription_total=$(grep -i "subscription-userinfo: " "$subscription_info_file" | grep -i -o -E "total=[[:digit:]]+" | cut -d '=' -f 2 | tail -n 1)
 			if [ -n "$subscription_upload" ] && [ -n "$subscription_download" ]; then
 				subscription_used=$((subscription_upload + subscription_download))
 				if [ -n "$subscription_total" ]; then

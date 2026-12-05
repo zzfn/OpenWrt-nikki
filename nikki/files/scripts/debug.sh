@@ -162,7 +162,7 @@ function desensitize_profile() {
 	let profile = {};
 	const process = popen("yq -M -p yaml -o json /etc/nikki/run/config.yaml");
 	if (process) {
-		profile = json(process);
+		profile = json(process.read("all"));
 		if (exists(profile, "secret")) {
 			profile["secret"] = "*";
 		}

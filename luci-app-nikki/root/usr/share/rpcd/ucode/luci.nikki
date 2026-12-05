@@ -2,8 +2,12 @@
 
 'use strict';
 
-import { access, popen, writefile } from 'fs';
+import { access, mkdir, popen, writefile } from 'fs';
 import { get_users, get_groups, get_cgroups, load_profile } from '/etc/nikki/ucode/include.uc';
+
+function sh_quote(str) {
+	return "'" + replace(`${str}`, /'/g, "'\\''") + "'";
+}
 
 const methods = {
 	version: {
@@ -40,12 +44,18 @@ const methods = {
 			const filepath = '/etc/nikki/run/config.yaml';
 			const tmpFilepath = '/var/run/nikki/profile.json';
 			if (access(filepath, 'r')) {
+				if (!access('/var/run/nikki')) {
+					mkdir('/var/run/nikki');
+				}
 				writefile(tmpFilepath, defaults);
 				const command = `yq -M -p yaml -o json eval-all 'select(fi == 0) *? select(fi == 1)' ${tmpFilepath} ${filepath}`;
 				const process = popen(command);
 				if (process) {
-					profile = json(process);
+					const raw = process.read('all');
 					process.close();
+					if (raw && length(trim(raw)) > 0) {
+						profile = json(raw);
+					}
 				}
 			}
 			return profile;
@@ -82,12 +92,36 @@ const methods = {
 
 			const protocol = api_tls_listen ? 'https' : 'http';
 
-			const url = (api_tls_listen ?? api_listen) + path;
+			const url = (api_tls_listen ?? api_listen) + (path ?? '');
 
-			const process = popen(`curl --proto-default '${protocol}' --insecure --request '${method}' --oauth2-bearer '${api_secret}' --url-query '${query}' --data '${body}' '${url}'`);
+			const args = [
+				'curl', '-s',
+				'--proto-default', sh_quote(protocol),
+				'--insecure',
+				'--request', sh_quote(method ?? 'GET')
+			];
+			if (api_secret != null && length(`${api_secret}`) > 0) {
+				push(args, '--oauth2-bearer', sh_quote(api_secret));
+			}
+			if (query != null && length(`${query}`) > 0) {
+				push(args, '--url-query', sh_quote(query));
+			}
+			if (body != null && length(`${body}`) > 0) {
+				push(args, '--data', sh_quote(body));
+			}
+			push(args, sh_quote(url));
+
+			const process = popen(join(' ', args));
 			if (process) {
-				result = json(process);
+				const raw = process.read('all');
 				process.close();
+				if (raw && length(trim(raw)) > 0) {
+					try {
+						result = json(raw);
+					} catch (e) {
+						result = {};
+					}
+				}
 			}
 
 			return result;
