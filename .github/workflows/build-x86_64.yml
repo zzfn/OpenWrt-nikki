@@ -1,0 +1,42 @@
+name: build-x86_64
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: OpenWrt SDK branch (openwrt-24.10 builds .ipk for opkg; openwrt-25.12 builds .apk)
+        required: true
+        default: openwrt-24.10
+        type: choice
+        options:
+          - openwrt-24.10
+          - openwrt-25.12
+          - SNAPSHOT
+      packages:
+        description: Packages to build
+        required: true
+        default: nikki luci-app-nikki
+        type: string
+
+jobs:
+  build:
+    name: x86_64-${{ inputs.branch }} build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: checkout
+        uses: actions/checkout@v6
+
+      - name: build
+        uses: openwrt/gh-action-sdk@main
+        env:
+          ARCH: x86_64-${{ inputs.branch }}
+          FEEDNAME: nikki
+          PACKAGES: ${{ inputs.packages }}
+          NO_REFRESH_CHECK: true
+
+      - name: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: nikki_x86_64-${{ inputs.branch }}
+          path: bin/packages/x86_64/nikki
