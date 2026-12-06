@@ -168,6 +168,9 @@
 	}
 -%}
 
+table inet nikki
+delete table inet nikki
+
 table inet nikki {
 	set dns_hijack_nfproto {
 		type nf_proto
